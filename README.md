@@ -2,6 +2,8 @@
 
 A small AWS stack for taking in sensitive uploads (KYC files, signed contracts) where the Lambda functions have no route to the internet. They talk to Amazon S3 and Amazon DynamoDB through gateway endpoints, which cost nothing, and the endpoint policies only let them reach this stack's bucket and table.
 
+This is the private intake layer in front of a document/AI pipeline: it validates and stores uploads without internet egress, and a downstream processing stage (extraction, embedding, indexing) picks validated documents up from S3. For the retrieval side of that shape, see [s3-vectors-rag](https://github.com/InfraTales/s3-vectors-rag). This repo itself does no AI processing — the byte check only confirms file type.
+
 There's no NAT gateway. Two of those would cost about $73 a month in us-east-1 before you process a single file.
 
 ![Architecture diagram](diagrams/architecture.png)
@@ -85,3 +87,5 @@ The bucket, table and KMS key stay behind on purpose (`RETAIN`), because they ho
 - Earlier version without these changes: [aws-cdk-serverless-document-pipeline-private-lambdas](https://github.com/InfraTales/aws-cdk-serverless-document-pipeline-private-lambdas)
 
 Licensed under MIT, so you can copy it into your own projects.
+
+More production-AI-on-AWS work: [rahulladumor.com](https://rahulladumor.com) · [InfraTales on GitHub](https://github.com/InfraTales)
