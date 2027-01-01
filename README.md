@@ -2,7 +2,7 @@
 
 A small AWS stack for taking in sensitive uploads (KYC files, signed contracts) where the Lambda functions have no route to the internet. They talk to Amazon S3 and Amazon DynamoDB through gateway endpoints, which cost nothing, and the endpoint policies only let them reach this stack's bucket and table.
 
-This is the private intake layer in front of a document/AI pipeline: it validates and stores uploads without internet egress, and a downstream processing stage (extraction, embedding, indexing) must retrieve the exact version referenced by the validated metadata row, not the current object key. For the retrieval side of that shape, see [s3-vectors-rag](https://github.com/InfraTales/s3-vectors-rag). This repo itself does no AI processing — the byte check only confirms file type.
+This is the private intake layer in front of a document/AI pipeline: it stores uploads and checks their file signatures without internet egress, and a downstream processing stage (extraction, embedding, indexing) must retrieve the exact version referenced by the validated metadata row, not the current object key. For the retrieval side of that shape, see [s3-vectors-rag](https://github.com/InfraTales/s3-vectors-rag). This repo itself does no AI processing — the byte check only matches a file signature.
 
 There's no NAT gateway. Two of those would cost about $73 a month in us-east-1 before you process a single file.
 
@@ -14,7 +14,7 @@ There's no NAT gateway. Two of those would cost about $73 a month in us-east-1 b
 2. A Lambda authorizer hashes the key with SHA-256 and looks it up in DynamoDB. API Gateway caches the answer for 5 minutes.
 3. The API function writes a `PENDING` record and returns a presigned S3 POST. The form expires after 5 minutes, and it only allows one object key, one content type and files up to 10 MB.
 4. The client uploads the file straight to S3. Lambda never handles the bytes.
-5. S3 invokes the processor function. It reads the first 8 bytes of the object, checks the real file type (PDF, PNG or JPEG), and atomically marks the record `VALIDATED` or `REJECTED` with the exact object key and version ID.
+5. S3 invokes the processor function. It reads the first 8 bytes of the object, checks whether the signature matches its declared PDF, PNG or JPEG content type, and atomically marks the record `VALIDATED` or `REJECTED` with the exact object key and version ID.
 6. The client polls `GET /documents/{id}` for the status. A client asking for another client's document gets the same 404 as for a missing one.
 
 If processing fails, Lambda retries twice, then sends the event to an SQS queue, and a CloudWatch alarm fires.
@@ -80,7 +80,7 @@ At 10,000 documents a month of about 1 MB each, the bill comes to about $8.70 in
 - Your functions need a third-party API or an AWS service with no gateway endpoint (Secrets Manager, SES, Bedrock). Each interface endpoint costs $0.01 an hour per AZ, about $14.60 a month for two AZs.
 - You have no private resources and no rule about outbound traffic. Then skip the VPC. IAM, KMS and the bucket settings still do most of the work.
 - Files run to hundreds of MB, or checks take minutes. Move to multipart uploads and AWS Step Functions.
-- You need malware scanning. The byte check only confirms the file type. Turn on Amazon GuardDuty Malware Protection for S3 for that.
+- You need malware scanning. The byte check only matches a signature; it does not parse or scan the document. Turn on Amazon GuardDuty Malware Protection for S3 for that.
 
 ## Clean up
 
