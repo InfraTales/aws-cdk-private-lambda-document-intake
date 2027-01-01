@@ -21,11 +21,11 @@ If processing fails, Lambda retries twice, then sends the event to an SQS queue,
 
 ### Version binding and repeated uploads
 
-A presigned POST is reusable until it expires, so another upload to the same key can create another version. S3 events may be delivered out of order or more than once. The first successful conditional terminal write wins (not necessarily the first upload or the latest version). It binds the document owner, expected key, declared content type and exact S3 version to the status. A later upload or notification cannot replace that pointer. See [S3 event message structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html).
+A presigned POST is reusable until it expires, so another upload to the same key can create another version. S3 events may be delivered out of order or more than once. The first eligible completed conditional validation transition wins (not necessarily the first upload or the latest version). It binds the document owner, expected key, declared content type and exact S3 version to the status. A later upload or notification cannot replace that pointer. See [S3 event message structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html).
 
 A trusted downstream reader must require `status === 'VALIDATED'`, verify the authorized document and owner, and call [GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) with the stored `objectKey` and `objectVersionId` against the configured bucket. Missing, null or inaccessible versions fail closed; never fall back to a key-only read. This stack exposes only status over the API, not a document download or downstream processor. Old terminal rows without a pointer return `REVALIDATION_REQUIRED`; obtain a new upload request rather than guessing the version from the current object.
 
-The bucket does not automatically expire noncurrent versions: an accepted version can become noncurrent. Establish a retention and deletion process that reconciles document records and retained versions before deleting bytes, and account for storage of repeat uploads. The byte signature check is not a complete parser, malware scanner, or proof of document authenticity.
+The proposed bucket configuration no longer automatically expires noncurrent versions: an accepted version can become noncurrent. This changes data retention and cost. Do not deploy before owner approval and a coordinated retention/deletion policy. The byte signature check is not a complete parser, malware scanner, or proof of document authenticity.
 
 ## What you need
 
@@ -34,6 +34,8 @@ The bucket does not automatically expire noncurrent versions: an accepted versio
 - The account bootstrapped for CDK: `npx cdk bootstrap`
 
 ## Deploy
+
+**Release HOLD:** The following examples are for a separately approved isolated staging account only. Review the [retention, migration, rollback and staging release gate](docs/release-gate.md) first. Production sensitive-document handling needs version-bound malware scanning/deeper validation and owner approvals. No staging or production deployment has been verified by this change.
 
 ```bash
 npm ci
@@ -59,7 +61,7 @@ To turn off WAF (at low volume it's $7 of the $9 monthly bill), deploy with `-c 
 
 ## Tests
 
-`npm run check` runs everything CI runs:
+`npm run check` runs the build, tests and synth. CI also gates [dependency audits and application bundle reachability](docs/dependency-security.md):
 
 | Suite | What it proves |
 |---|---|
@@ -90,6 +92,8 @@ The bucket, table and KMS key stay behind on purpose (`RETAIN`), because they ho
 
 ## More
 
+- [docs/release-gate.md](docs/release-gate.md): required owner decisions, migration/rollback and staging evidence gates
+- [docs/dependency-security.md](docs/dependency-security.md): exact dependency fixes, audit results and synthesized bundle reachability
 - [docs/security.md](docs/security.md): the controls and the AWS Security Hub checks they map to
 - [docs/runbook.md](docs/runbook.md): what to do when the failure alarm fires
 - Earlier version without these changes: [aws-cdk-serverless-document-pipeline-private-lambdas](https://github.com/InfraTales/aws-cdk-serverless-document-pipeline-private-lambdas)

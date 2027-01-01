@@ -32,3 +32,5 @@ A record stays `PENDING` when the client never uploaded. Its TTL timestamp is se
 The same presigned form can create several object versions. Later notifications are not permission to replace the first terminal verdict, even when the later version now appears current. Consumers must use the exact stored version, with a validated and authorized record; never use a key-only GET. A legacy `REVALIDATION_REQUIRED` response means the original record lacks an authoritative version pointer. Ask the client to start a new upload. Do not infer a checked version retrospectively.
 
 Do not enable blanket noncurrent-version expiration: first identify authoritative pointers, coordinate deletion with record invalidation, and confirm no active reader depends on the version. Repeated versions incur storage charges until removed by that process.
+
+For existing-stack migration, revalidation and fail-closed rollback, follow the [release gate](release-gate.md). Do not restore a writer or lifecycle rule that undermines version-bound metadata. This procedure is not currently authorized for production.

@@ -29,8 +29,10 @@
 
 ## What it doesn't do
 
-- Scan files for malware. Turn on Amazon GuardDuty Malware Protection for S3 for that.
+- Scan files for malware or prove whole-file safety. Sensitive production documents must not be accepted until a tested version-bound scanner and deeper validation stage is implemented; Amazon GuardDuty Malware Protection for S3 is one option.
 - Authenticate end users. The API is machine to machine. If browsers call it on behalf of signed-in users, put Amazon Cognito or your own identity provider in front.
 - Rotate API keys. Issue a new key with `scripts/add-client.ts`, then set `active` to `false` on the old item; a cached authorizer decision may remain valid for up to five minutes.
-- Enforce a one-time upload form. The 300-second POST is reusable; the first successful terminal transition wins rather than ordering by creation time. Trusted downstream readers must never process the unversioned current object.
+- Enforce a one-time upload form. The 300-second POST is reusable; the first eligible completed conditional validation transition wins rather than ordering by creation time. Trusted downstream readers must never process the unversioned current object.
 - Provide a coordinated retention/deletion workflow. The accepted noncurrent version must remain available while its pointer is usable. Legacy terminal rows without a version require a new upload request; do not backfill from the current object's identity.
+
+See [dependency-security.md](dependency-security.md) for the scoped application-asset dependency analysis and [release-gate.md](release-gate.md) for owner and staging decisions. Release remains on HOLD.

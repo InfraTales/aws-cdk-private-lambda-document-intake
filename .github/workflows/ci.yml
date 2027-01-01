@@ -18,5 +18,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Fail at high or critical severity in either the full or non-dev tree;
+      # lower findings are still reported and require disposition before release.
+      - run: npm audit --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high
       # Type check, unit + flow + infra tests, then synth with cdk-nag (fails on any unacknowledged finding).
       - run: npm run check
+      # Compare actual synthesized application assets against the esbuild graph.
+      - run: node scripts/audit-bundles.mjs
