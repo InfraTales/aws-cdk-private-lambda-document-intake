@@ -31,6 +31,7 @@ export const handler = async (event: APIGatewayProxyEvent): Promise<APIGatewayPr
         clientId,
         fileName,
         contentType,
+        objectKey: key,
         status: 'PENDING',
         createdAt: new Date().toISOString(),
         expiresAt: Math.floor(Date.now() / 1000) + 24 * 3600, // TTL if the upload never happens
@@ -57,5 +58,12 @@ export const handler = async (event: APIGatewayProxyEvent): Promise<APIGatewayPr
 
   // Same 404 for "missing" and "someone else's": don't leak which IDs exist.
   if (!Item || Item.clientId !== clientId) return json(404, { message: 'Not found' });
-  return json(200, { documentId, status: Item.status, fileName: Item.fileName, createdAt: Item.createdAt });
+  // Legacy terminal rows do not identify the bytes that were checked. Fail closed;
+  // never advertise them as validated or silently treat the current S3 version as checked.
+  const bound = Item.objectKey === `incoming/${clientId}/${documentId}`
+    && typeof Item.objectVersionId === 'string'
+    && Item.objectVersionId.length > 0 && Item.objectVersionId !== 'null';
+  const status = (Item.status === 'VALIDATED' || Item.status === 'REJECTED') && !bound
+    ? 'REVALIDATION_REQUIRED' : Item.status;
+  return json(200, { documentId, status, fileName: Item.fileName, createdAt: Item.createdAt });
 };

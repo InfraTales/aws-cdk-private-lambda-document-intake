@@ -60,6 +60,16 @@ describe('storage', () => {
     });
   });
 
+  test('keeps accepted noncurrent object versions until coordinated deletion', () => {
+    const buckets = t.findResources('AWS::S3::Bucket', {
+      Properties: { VersioningConfiguration: { Status: 'Enabled' } },
+    });
+    expect(Object.keys(buckets)).toHaveLength(1);
+    for (const bucket of Object.values(buckets)) {
+      expect(JSON.stringify(bucket.Properties.LifecycleConfiguration)).not.toContain('NoncurrentVersionExpiration');
+    }
+  });
+
   test('refuses plain HTTP on both buckets', () => {
     const policies = t.findResources('AWS::S3::BucketPolicy');
     expect(Object.keys(policies)).toHaveLength(2);

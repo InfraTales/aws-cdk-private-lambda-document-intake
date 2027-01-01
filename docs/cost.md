@@ -18,7 +18,7 @@ Assumptions: files of about 1 MB, three API calls per document (one POST, two st
 | VPC gateway endpoints | no charge | $0.00 |
 | **Total** | | **about $8.70** |
 
-S3 storage grows each month you keep files. After 30 days the lifecycle rule moves them to Standard-IA at $0.0125/GB-month.
+S3 storage grows each month you keep files. Eligible current versions may transition to Standard-IA after 30 days. Noncurrent versions are deliberately retained (including repeat uploads); the estimate assumes one upload per document and does not include accumulating noncurrent versions. Adopt a coordinated retention/deletion process and recalculate incremental version storage.
 
 ## What the design avoids
 

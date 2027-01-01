@@ -15,7 +15,8 @@ import { handler as process_ } from '../../lambda/processor';
 
 type Item = Record<string, any>;
 const table = new Map<string, Item>();
-const bucket = new Map<string, { bytes: Uint8Array; contentType: string; versionId: string }>();
+type ObjectVersion = { bytes: Uint8Array; contentType: string; versionId: string };
+const bucket = new Map<string, ObjectVersion[]>();
 
 const ddb = mockClient(DynamoDBDocumentClient);
 const s3 = mockClient(S3Client);
@@ -26,23 +27,30 @@ function installFakes() {
     table.set(Item.pk, { ...Item });
     return {};
   });
-  // Supports exactly what the processor sends: a status condition, SET and REMOVE.
+  // Models the conditional transition, ownership and exact pointer update atomically.
   ddb.on(UpdateCommand).callsFake(({ Key, ExpressionAttributeValues: v }) => {
     const item = table.get(Key.pk);
-    if (!item || item.status !== v[':pending']) {
+    if (!item || item.status !== v[':pending'] || item.clientId !== v[':client']
+      || item.contentType !== v[':contentType'] || (item.objectKey !== undefined && item.objectKey !== v[':key'])) {
       throw new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} });
     }
-    Object.assign(item, { status: v[':status'], sizeBytes: v[':size'], checkedAt: v[':now'] });
+    Object.assign(item, {
+      status: v[':status'], objectKey: v[':key'], objectVersionId: v[':version'],
+      sizeBytes: v[':size'], checkedAt: v[':now'],
+    });
     delete item.expiresAt;
     return {};
   });
-  s3.on(GetObjectCommand).callsFake(({ Key, Range }) => {
-    const obj = bucket.get(Key);
-    if (!obj) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
-    const [, start, end] = /bytes=(\d+)-(\d+)/.exec(Range)!.map(Number);
+  s3.on(GetObjectCommand).callsFake(({ Key, VersionId, Range }) => {
+    const versions = bucket.get(Key);
+    const obj = VersionId ? versions?.find(v => v.versionId === VersionId) : versions?.at(-1);
+    if (!obj) throw Object.assign(new Error('NoSuchVersion'), { name: 'NoSuchVersion' });
+    const range = Range ? /bytes=(\d+)-(\d+)/.exec(Range) : null;
+    const bytes = range ? obj.bytes.slice(Number(range[1]), Number(range[2]) + 1) : obj.bytes;
     return {
       ContentType: obj.contentType,
-      Body: { transformToByteArray: async () => obj.bytes.slice(start, end + 1) },
+      VersionId: obj.versionId,
+      Body: { transformToByteArray: async () => bytes },
     };
   });
 }
@@ -78,12 +86,14 @@ function uploadWithPresignedPost(upload: { fields: Record<string, string> }, byt
       if (contentType !== condition[2]) return 403;
     }
   }
-  bucket.set(upload.fields.key, { bytes, contentType, versionId: `v${bucket.size + 1}` });
+  const versions = bucket.get(upload.fields.key) ?? [];
+  versions.push({ bytes, contentType, versionId: `v${versions.length + 1}` });
+  bucket.set(upload.fields.key, versions);
   return 204;
 }
 
 function s3EventFor(key: string): S3Event {
-  const obj = bucket.get(key)!;
+  const obj = bucket.get(key)!.at(-1)!;
   return {
     Records: [{
       s3: {
@@ -182,4 +192,41 @@ test('a file name with spaces still matches its record', async () => {
   await process_(s3EventFor(body.upload.fields.key));
 
   expect((await callApi('GET', { documentId: body.documentId, key: 'spaced-key' })).body.status).toBe('VALIDATED');
+});
+
+test.each([false, true])('two uploads and out-of-order delivery: reverse=%s, first terminal version stays authoritative', async reverse => {
+  const { body } = await callApi('POST', { body: { fileName: 'a.pdf', contentType: 'application/pdf' } });
+  const key = body.upload.fields.key;
+  uploadWithPresignedPost(body.upload, pdf(), 'application/pdf');
+  const first = s3EventFor(key);
+  const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0, 1, 2, 3]);
+  uploadWithPresignedPost(body.upload, zip, 'application/pdf');
+  const second = s3EventFor(key);
+
+  // Both versions exist before the first event arrives; latest is the wrong bytes for v1.
+  await process_(reverse ? second : first);
+  const winning = { ...table.get(`DOC#${body.documentId}`)! };
+  await process_(reverse ? first : second);
+  await process_(reverse ? second : first); // redelivery of the winner
+  expect(table.get(`DOC#${body.documentId}`)).toEqual(winning);
+  expect(winning).toMatchObject({
+    objectKey: key, objectVersionId: reverse ? 'v2' : 'v1',
+    status: reverse ? 'REJECTED' : 'VALIDATED', sizeBytes: reverse ? zip.length : 4096,
+  });
+  expect((await callApi('GET', { documentId: body.documentId })).body.status).toBe(winning.status);
+  // The consumer contract reads exactly the terminal pointer, not the latest key.
+  const s3Client = new S3Client({});
+  const pinned = await s3Client.send(new GetObjectCommand({ Bucket: 'documents-bucket', Key: winning.objectKey, VersionId: winning.objectVersionId }));
+  expect(await pinned.Body!.transformToByteArray()).toEqual(reverse ? zip : pdf());
+  const latest = await s3Client.send(new GetObjectCommand({ Bucket: 'documents-bucket', Key: key }));
+  expect(await latest.Body!.transformToByteArray()).toEqual(zip);
+});
+
+test('event for another client key cannot claim the same document ID', async () => {
+  const { body } = await callApi('POST', { body: { fileName: 'a.pdf', contentType: 'application/pdf' } });
+  const wrongKey = `incoming/globex/${body.documentId}`;
+  bucket.set(wrongKey, [{ bytes: pdf(), contentType: 'application/pdf', versionId: 'wrong' }]);
+  await process_(s3EventFor(wrongKey));
+  expect(table.get(`DOC#${body.documentId}`)).toMatchObject({ status: 'PENDING', objectKey: body.upload.fields.key });
+  expect(table.get(`DOC#${body.documentId}`)!.objectVersionId).toBeUndefined();
 });

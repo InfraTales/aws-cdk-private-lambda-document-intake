@@ -93,7 +93,9 @@ export class DocumentIntakeStack extends cdk.Stack {
       lifecycleRules: [
         { abortIncompleteMultipartUploadAfter: cdk.Duration.days(1) },
         { transitions: [{ storageClass: s3.StorageClass.INFREQUENT_ACCESS, transitionAfter: cdk.Duration.days(30) }] },
-        { noncurrentVersionExpiration: cdk.Duration.days(30) },
+        // A validated pointer can reference a noncurrent version after a repeat upload.
+        // No automatic noncurrent expiration: delete only via an explicit retention
+        // process coordinated with the metadata and downstream readers.
       ],
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
@@ -111,7 +113,7 @@ export class DocumentIntakeStack extends cdk.Stack {
     // Data perimeter: from inside this VPC, the endpoints only reach OUR bucket and table.
     s3Endpoint.addToPolicy(new iam.PolicyStatement({
       principals: [new iam.AnyPrincipal()],
-      actions: ['s3:GetObject', 's3:GetObjectVersion'],
+      actions: ['s3:GetObjectVersion'],
       resources: [documents.arnForObjects('incoming/*')],
     }));
     ddbEndpoint.addToPolicy(new iam.PolicyStatement({
@@ -176,14 +178,14 @@ export class DocumentIntakeStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(60),
       reservedConcurrentExecutions: 20, // protects DynamoDB and the bill from an upload flood
       logGroup: logGroup('Processor'),
-      environment: { TABLE_NAME: table.tableName },
+      environment: { TABLE_NAME: table.tableName, BUCKET_NAME: documents.bucketName },
       retryAttempts: 2,
       maxEventAge: cdk.Duration.hours(1),
       onFailure: new destinations.SqsDestination(failures), // async only; replaces a DLQ
     });
     table.grant(processorFn, 'dynamodb:UpdateItem');
     processorFn.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['s3:GetObject', 's3:GetObjectVersion'],
+      actions: ['s3:GetObjectVersion'],
       resources: [documents.arnForObjects('incoming/*')],
     }));
     key.grant(processorFn, 'kms:Decrypt');
