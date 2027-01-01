@@ -25,7 +25,7 @@ The file is over 10 MB, or empty. Change `MAX_BYTES` in the stack if you need a 
 
 ## Records stuck in PENDING
 
-A record stays `PENDING` when the client never uploaded. DynamoDB deletes it through TTL about 24 hours after creation. If the file is in S3 but the record is still `PENDING`, check the alarm steps above.
+A record stays `PENDING` when the client never uploaded. Its TTL timestamp is set 24 hours after creation; DynamoDB TTL deletion is asynchronous and can take days, so the timestamp is not a deletion deadline. If the file is in S3 but the record is still `PENDING`, check the alarm steps above.
 
 ## Repeated uploads and old metadata
 
