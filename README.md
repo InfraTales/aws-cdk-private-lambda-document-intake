@@ -2,7 +2,7 @@
 
 A small AWS stack for taking in sensitive uploads (KYC files, signed contracts) where the Lambda functions have no route to the internet. They talk to Amazon S3 and Amazon DynamoDB through gateway endpoints, which cost nothing, and the endpoint policies only let them reach this stack's bucket and table.
 
-This is the private intake layer in front of a document/AI pipeline: it validates and stores uploads without internet egress, and a downstream processing stage (extraction, embedding, indexing) picks validated documents up from S3. For the retrieval side of that shape, see [s3-vectors-rag](https://github.com/InfraTales/s3-vectors-rag). This repo itself does no AI processing — the byte check only confirms file type.
+This is the private intake layer in front of a document/AI pipeline: it validates and stores uploads without internet egress, and a downstream processing stage (extraction, embedding, indexing) must retrieve the exact version referenced by the validated metadata row, not the current object key. For the retrieval side of that shape, see [s3-vectors-rag](https://github.com/InfraTales/s3-vectors-rag). This repo itself does no AI processing — the byte check only confirms file type.
 
 There's no NAT gateway. Two of those would cost about $73 a month in us-east-1 before you process a single file.
 
@@ -14,10 +14,18 @@ There's no NAT gateway. Two of those would cost about $73 a month in us-east-1 b
 2. A Lambda authorizer hashes the key with SHA-256 and looks it up in DynamoDB. API Gateway caches the answer for 5 minutes.
 3. The API function writes a `PENDING` record and returns a presigned S3 POST. The form expires after 5 minutes, and it only allows one object key, one content type and files up to 10 MB.
 4. The client uploads the file straight to S3. Lambda never handles the bytes.
-5. S3 invokes the processor function. It reads the first 8 bytes of the object, checks the real file type (PDF, PNG or JPEG), and marks the record `VALIDATED` or `REJECTED`.
+5. S3 invokes the processor function. It reads the first 8 bytes of the object, checks the real file type (PDF, PNG or JPEG), and atomically marks the record `VALIDATED` or `REJECTED` with the exact object key and version ID.
 6. The client polls `GET /documents/{id}` for the status. A client asking for another client's document gets the same 404 as for a missing one.
 
 If processing fails, Lambda retries twice, then sends the event to an SQS queue, and a CloudWatch alarm fires.
+
+### Version binding and repeated uploads
+
+A presigned POST is reusable until it expires, so another upload to the same key can create another version. S3 events may be delivered out of order or more than once. The first successful conditional terminal write wins (not necessarily the first upload or the latest version). It binds the document owner, expected key, declared content type and exact S3 version to the status. A later upload or notification cannot replace that pointer. See [S3 event message structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html).
+
+A trusted downstream reader must require `status === 'VALIDATED'`, verify the authorized document and owner, and call [GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) with the stored `objectKey` and `objectVersionId` against the configured bucket. Missing, null or inaccessible versions fail closed; never fall back to a key-only read. This stack exposes only status over the API, not a document download or downstream processor. Old terminal rows without a pointer return `REVALIDATION_REQUIRED`; obtain a new upload request rather than guessing the version from the current object.
+
+The bucket does not automatically expire noncurrent versions: an accepted version can become noncurrent. Establish a retention and deletion process that reconciles document records and retained versions before deleting bytes, and account for storage of repeat uploads. The byte signature check is not a complete parser, malware scanner, or proof of document authenticity.
 
 ## What you need
 

@@ -28,6 +28,7 @@ describe('POST /documents', () => {
     const item = ddb.commandCalls(PutCommand)[0].args[0].input.Item!;
     expect(item).toMatchObject({ clientId: 'acme', status: 'PENDING', fileName: 'passport.pdf' });
     expect(item.expiresAt).toBeGreaterThan(Date.now() / 1000);
+    expect(item.objectKey).toBe(`incoming/acme/${JSON.parse(res.body).documentId}`);
   });
 
   test('returns an upload form locked to one key, one content type and 10 MB', async () => {
@@ -53,10 +54,16 @@ describe('POST /documents', () => {
 
 describe('GET /documents/{id}', () => {
   test('returns the status to the client that owns the document', async () => {
-    ddb.on(GetCommand).resolves({ Item: { clientId: 'acme', status: 'VALIDATED', fileName: 'a.pdf', createdAt: 'x' } });
+    ddb.on(GetCommand).resolves({ Item: { clientId: 'acme', status: 'VALIDATED', fileName: 'a.pdf', createdAt: 'x', objectKey: 'incoming/acme/doc-1', objectVersionId: 'v1' } });
     const res = await handler(request('GET', { documentId: 'doc-1' }));
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toMatchObject({ documentId: 'doc-1', status: 'VALIDATED' });
+  });
+
+  test('requires revalidation for old terminal records without an exact version pointer', async () => {
+    ddb.on(GetCommand).resolves({ Item: { clientId: 'acme', status: 'VALIDATED' } });
+    const res = await handler(request('GET', { documentId: 'doc-1' }));
+    expect(JSON.parse(res.body).status).toBe('REVALIDATION_REQUIRED');
   });
 
   test("answers 404 for another client's document, same as for a missing one", async () => {
